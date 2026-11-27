@@ -1,6 +1,13 @@
-import http from 'node:http';
-import fs from 'node:fs';
-import path from 'node:path';
-const root=path.resolve(import.meta.dirname,'dist');
-const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.woff2':'font/woff2','.jpg':'image/jpeg','.png':'image/png'};
-http.createServer((req,res)=>{try{let file=path.resolve(root,'.'+decodeURIComponent(new URL(req.url,'http://localhost').pathname));if(file!==root&&!file.startsWith(root+path.sep)){res.writeHead(403);return res.end();}if(fs.statSync(file).isDirectory())file=path.join(file,'index.html');res.writeHead(200,{'Content-Type':mime[path.extname(file)]||'application/octet-stream','Cache-Control':'no-cache'});fs.createReadStream(file).pipe(res);}catch{res.writeHead(404);res.end('Page not found');}}).listen(5173,'127.0.0.1',()=>console.log('Tavreniq ready: http://127.0.0.1:5173'));
+// Keep npm start as the production-build entry point.
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+
+if (!existsSync('dist/index.html')) {
+  console.error('Run npm run build before npm start.');
+  process.exit(1);
+}
+const python = process.env.TAVRENIQ_PYTHON ?? (existsSync('.venv/bin/python') ? '.venv/bin/python' : 'python3');
+const child = spawn(python, ['-m', 'backend', 'serve'], { stdio: 'inherit' });
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => child.kill(signal));
+child.once('error', (error) => { console.error(error.message); process.exitCode = 1; });
+child.once('exit', (code) => { process.exitCode = code ?? 0; });

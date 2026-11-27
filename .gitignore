@@ -4,3 +4,11 @@ shots/
 .sites-runtime/
 .DS_Store
 *.zip
+
+/dist/
+/.venv/
+/data/
+/.env
+__pycache__/
+*.py[cod]
+*.sqlite3*
