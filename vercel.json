@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://market-signal-demo.onrender.com/api/:path*"
+    }
+  ]
+}
