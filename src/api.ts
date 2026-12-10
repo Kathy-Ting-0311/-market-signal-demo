@@ -18,7 +18,7 @@ export const dateHKT = (time: string | null | undefined) => time
 export type Currency = 'USD' | 'HKD';
 export type Fx = {
   rate: number | null; status: 'fresh' | 'stale' | 'unavailable'; market_at: string | null;
-  fetched_at: string | null; provider: string; convention: string;
+  fetched_at: string | null; provider: string; convention: string; previous: number | null; change: number | null; change_pct: number | null;
 };
 export const valuation = (usd: number, currency: Currency, fx?: Fx) =>
   currency === 'HKD' && fx?.rate ? inCurrency(usd * fx.rate, 'HKD') : money(usd);
@@ -39,6 +39,23 @@ export type Bars = {
   session_open: boolean; ny_date: string | null; session: Session; market_at: string | null; fetched_at: string | null; bars: Bar[];
 };
 export type Config = { symbols: string[]; mode: string; mode_label: string; replay: boolean; market_time: string; account: string; submission_open: boolean; stream_auth: boolean; onboarding_complete: boolean; session: Session };
+export type AutoTradeLimits = {
+  max_notional: number; daily_notional: number; max_orders_per_day: number;
+  symbols: string[] | null; triggers: string[]; poll_seconds: number;
+};
+export type AutoTradeUsage = {
+  date: string | null; submitted: number; submitted_notional: number; dry_runs: number; dry_run_notional: number;
+};
+export type AutoTradeEvent = {
+  id: number; ny_date: string | null; created_at: string; outcome: string; reason: string | null;
+  symbol: string | null; side: string | null; quantity: number | null; notional: number | null;
+  draft_id: string | null; client_order_id: string | null; detail: string | null;
+};
+export type AutoTradeState = {
+  deployment_enabled: boolean; available: boolean; live_allowed: boolean; mode: string;
+  enabled: boolean; dry_run: boolean; halted: boolean; halt_reason: string | null; failures: number;
+  updated_at: string; limits: AutoTradeLimits; usage: AutoTradeUsage; events: AutoTradeEvent[];
+};
 export type AllocationRow = {
   symbol: string; current: number; target: number | null; gap: number | null;
   target_amount: number | null; after_outstanding: number | null; tolerance: number | null; post_trade: number | null;
@@ -54,7 +71,7 @@ export type Draft = {
   id: string; symbol: string; side: 'buy' | 'sell'; quantity: number; limit_price: number; time_in_force: string;
   mode: string; mode_label: string; account: string; estimated_amount: number; reason: string;
   trigger: string; review_status: string; remaining_breaches: string[]; dependency: string | null; target_version: number;
-  constraints_review?: ConstraintReview;
+  constraints_review?: ConstraintReview; auto?: boolean; auto_at?: string;
   expires_at: string; post_trade: Record<string, number>; quote: { price: number; timestamp: string; source: string };
 };
 export type Order = Draft & {
@@ -62,10 +79,10 @@ export type Order = Draft & {
   filled_qty?: number; filled_avg_price?: number; filled_at?: string; message?: string;
 };
 export type OpenOrder = Pick<Order, 'symbol' | 'side' | 'quantity' | 'limit_price' | 'client_order_id' | 'status' | 'filled_qty'>
-  & Partial<Pick<Order, 'approved_at' | 'message'>>;
+  & Partial<Pick<Order, 'approved_at' | 'message' | 'auto'>>;
 export type Portfolio = {
   account: string; value: number; cash: number; daily_pnl: number; buying_power: number; positions: Position[];
-  allocation: AllocationRow[]; assessment: Assessment | null; target_note?: string; draft: Draft | null; review: Rebalance; fx: Fx; performance: Performance; observed_at?: string; breaches: string[]; fallback: string | null; active: OpenOrder[];
+  allocation: AllocationRow[]; assessment: Assessment | null; target_note?: string; draft: Draft | null; review: Rebalance; fx: Fx; performance: Performance; observed_at?: string; breaches: string[]; fallback: string | null; active: OpenOrder[]; projection: Projection | null;
 };
 export type Backtest = {
   samples: number; train_samples: number; validation_samples: number; validation_start: string; test_start: string;
@@ -88,11 +105,18 @@ export type RebalanceComparison = {
   strategies: Record<string, { usd: number; hkd: number | null; drawdown: number; trades: number; turnover: number; drift: number; outside_limits: number }>;
 };
 export type Point = { return: number; volatility: number };
+export type Projection = {
+  horizon_days: number; paths: number; start: number;
+  annual: { mean: number; median: number; p05: number; p95: number; volatility: number };
+  risk: { var_95: number; var_99: number; es_95: number };
+  fan: { day: number; median: number; p05: number; p25: number; p75: number; p95: number }[];
+  histogram: { edges: number[]; counts: number[] };
+};
 export type ReportData = {
   assessment: Assessment; allocation: AllocationRow[]; source: string; generated_at: string; samples: number;
   period: [string, string] | null; frontier: Point[]; recommended: Point | null; current: Point | null;
   comparison_baseline?: Point; asset_caps?: Record<string, number>; target_note?: string; target_reason?: string;
-  fallback: string | null; benchmark_weights: Record<string, number>;
+  fallback: string | null; benchmark_weights: Record<string, number>; projection: Projection | null;
   backtest: { date: string; portfolio: number; benchmark: number; portfolio_hkd: number | null; benchmark_hkd: number | null; drawdown: number; benchmark_drawdown: number }[];
 };
 export type Question = { id: string; prompt: string; options: Record<string, string> | null };

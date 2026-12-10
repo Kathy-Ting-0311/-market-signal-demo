@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tavreniq · 模型視覺化預覽</title>
+<style>
+  :root {
+    --page: #F5F6F1; --ink: #243342; --muted: #516275;
+    --action: #40567E; --action-hover: #33466A; --border: #DBE2E7;
+    --paper: #FFFFFF; --mist: #EEF2F8; --lavender: #EEEAF5; --chart-grid: #E9EDF2;
+    --research-benchmark: #74628D; --water-green: #326850; --water-rose: #9C4557;
+    --wait: #8A97A6; --frontier: #7361CE;
+    --gain-1: #E8F2EB; --gain-2: #D4E9DB; --gain-3: #BADAC5;
+    --rose-1: #F7EAF0; --rose-2: #F1DCE5; --rose-3: #EAC8D2;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink);
+    font-family: "Schibsted Grotesk", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang HK", sans-serif;
+    font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: clamp(1.8rem, 3vw, 2.6rem); letter-spacing: -.05em; line-height: 1.08; }
+  h2 { font-size: 1.1rem; letter-spacing: -.02em; }
+  p, small, .muted { color: var(--muted); }
+  small { font-size: .76rem; }
+
+  .masthead { background: var(--paper); border-bottom: 1px solid var(--border); }
+  .masthead-inner, .workspace { width: min(1280px, 100% - 80px); margin-inline: auto; }
+  .masthead-inner { display: flex; align-items: center; justify-content: space-between; min-height: 62px; gap: 1rem; }
+  .brand { display: inline-flex; align-items: baseline; gap: .5rem; font-size: 1.28rem; font-weight: 760; letter-spacing: -.05em; }
+  .brand span { color: var(--action); }
+  .tag { display: inline-flex; align-items: center; gap: .4rem; padding: .3rem .52rem; border-radius: 5px;
+    background: var(--mist); color: #455875; font-size: .72rem; font-weight: 740; }
+  .tag .dot { width: .42rem; height: .42rem; border-radius: 50%; background: var(--action); }
+
+  .workspace { padding: 30px 0 48px; }
+  .page-heading { margin-bottom: 20px; }
+  .page-heading h1 { margin: .3rem 0 .4rem; }
+  .eyebrow { text-transform: uppercase; letter-spacing: .11em; font-size: .68rem; font-weight: 750; color: var(--action); }
+  .page-heading p:not(.eyebrow) { font-size: .9rem; }
+
+  .notice { background: var(--mist); color: var(--muted); border: 1px solid var(--border);
+    padding: .6rem .8rem; border-radius: 8px; font-size: .82rem; margin-bottom: 16px; line-height: 1.5; }
+
+  .panel { background: var(--paper); border: 1px solid var(--border); border-radius: 13px; padding: 19px; margin-bottom: 16px; }
+  .panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: .7rem; margin-bottom: 15px; flex-wrap: wrap; }
+  .panel-head p { font-size: .82rem; margin-top: 4px; line-height: 1.45; }
+  .panel-head .controls { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+
+  .segmented { display: inline-flex; align-items: center; gap: 3px; background: var(--mist);
+    padding: 3px; border: 1px solid #E5ECF4; border-radius: 8px; }
+  .segmented button { min-height: 30px; padding: .3rem .57rem; border: 1px solid transparent; border-radius: 6px;
+    background: transparent; color: var(--muted); font-size: .76rem; font-weight: 690; cursor: pointer; }
+  .segmented button[aria-pressed="true"] { background: white; color: var(--action); border-color: #DCE6F3; box-shadow: 0 1px 2px #14233C08; }
+  select { background: white; border: 1px solid var(--border); border-radius: 6px; padding: 6px; font: inherit; font-size: .8rem; color: var(--ink); }
+
+  /* ---- Leaderboard ---- */
+  .lb-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(320px, .85fr); gap: 18px; align-items: start; }
+  @media (max-width: 900px) { .lb-grid { grid-template-columns: minmax(0, 1fr); } }
+  .table-wrap { max-width: 100%; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: .81rem; }
+  thead th { color: var(--muted); font-size: .74rem; font-weight: 700; background: var(--mist); text-align: right; }
+  thead th:first-child { text-align: left; }
+  th, td { padding: 10px 10px; border-bottom: 1px solid #E9EFF6; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: var(--mist); }
+  tbody tr.selected { background: var(--lavender); box-shadow: inset 3px 0 0 var(--action); }
+  td.best { color: var(--water-green); font-weight: 760; background: #EDF7F0; }
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable:hover { color: var(--action); }
+  th .arrow { color: var(--action); font-size: .68rem; margin-left: 2px; }
+
+  .equity-panel { border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: #FBFCFE; }
+  .equity-panel h3 { font-size: .82rem; font-weight: 720; color: var(--ink); }
+  .equity-panel p { font-size: .76rem; margin-top: 2px; }
+  .equity-panel svg { width: 100%; display: block; margin-top: 8px; }
+  .plot-legend { display: flex; gap: 8px 14px; flex-wrap: wrap; color: var(--muted); font-size: .74rem; margin-top: 8px; }
+  .dot { width: .5rem; height: .5rem; border-radius: 50%; display: inline-block; margin-right: .35rem; vertical-align: -1px; }
+
+  /* ---- Quantile intervals ---- */
+  .interval-chart { width: 100%; display: block; }
+  .axis-label { font-size: 11px; fill: var(--muted); }
+
+  /* ---- Feature importance ---- */
+  .feat-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(300px, .8fr); gap: 18px; align-items: start; }
+  @media (max-width: 900px) { .feat-grid { grid-template-columns: minmax(0, 1fr); } }
+  .feat-row { display: grid; grid-template-columns: 168px minmax(0, 1fr) 92px; gap: 10px; align-items: center; padding: 7px 0; }
+  .feat-label { font-size: .8rem; font-weight: 640; line-height: 1.25; }
+  .feat-label small { display: block; font-weight: 500; }
+  .feat-track { position: relative; height: 26px; background: var(--mist); border-radius: 4px; }
+  .feat-zero { position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: #C9D2DC; }
+  .feat-bar { position: absolute; top: 5px; bottom: 5px; border-radius: 3px; min-width: 3px; }
+  .feat-bar.pos { background: var(--water-green); }
+  .feat-bar.neg { background: var(--water-rose); }
+  .feat-bar.gb { background: var(--action); }
+  .feat-whisker { position: absolute; top: 11px; height: 4px; border-radius: 2px; background: #9AA7B6; }
+  .feat-value { font-size: .8rem; font-weight: 700; text-align: right; }
+  .feat-value small { display: block; font-weight: 500; color: var(--muted); }
+  .feat-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+  .feat-head p { font-size: .76rem; }
+
+  .disclaimer { font-size: .78rem; color: var(--muted); margin-top: 2px; }
+  @media (max-width: 740px) {
+    .masthead-inner, .workspace { width: calc(100% - 32px); }
+    .feat-row { grid-template-columns: 120px minmax(0, 1fr) 72px; }
+  }
+</style>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="brand">Tavreniq <span>模型視覺化預覽</span></div>
+      <span class="tag"><span class="dot"></span>DESIGN PREVIEW · 樣本數據</span>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <div class="page-heading">
+      <p class="eyebrow">Model research · 提案 1 / 2 / 3</p>
+      <h1>三個新視覺元件預覽</h1>
+      <p>Model leaderboard · 預測區間（Quantile）· 特徵重要性 —— 全部沿用 Tavreniq 現有 design system</p>
+    </div>
+
+    <p class="notice">以下所有數字均為<b>展示用樣本數據</b>，用嚟睇版式同互動，並非真實回測結果。</p>
+
+    <!-- 1 · Model leaderboard -->
+    <section class="panel" aria-labelledby="lb-heading">
+      <div class="panel-head">
+        <div><h2 id="lb-heading">Model leaderboard</h2>
+          <p>多模型 held-out 比較 · 點欄頭排序 · 點任一列睇權益曲線</p></div>
+        <span class="tag">提案 1</span>
+      </div>
+      <div class="lb-grid">
+        <div class="table-wrap">
+          <table id="lb-table">
+            <thead><tr id="lb-head"></tr></thead>
+            <tbody id="lb-body"></tbody>
+          </table>
+        </div>
+        <div class="equity-panel">
+          <h3>Held-out equity curve</h3>
+          <p id="eq-sub">Cumulative return · 120 sessions</p>
+          <svg id="eq-chart" viewBox="0 0 520 250" role="img" aria-label="Equity curve"></svg>
+          <div class="plot-legend">
+            <span><i class="dot" style="background:var(--action)"></i>Selected model</span>
+            <span><i class="dot" style="background:var(--research-benchmark)"></i>Buy &amp; Hold</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2 · Quantile intervals -->
+    <section class="panel" aria-labelledby="qi-heading">
+      <div class="panel-head">
+        <div><h2 id="qi-heading">預測區間（Quantile）</h2>
+          <p>p05 / p50 / p95 · next open → third close · hover 睇完整分位數</p></div>
+        <span class="tag">提案 2</span>
+      </div>
+      <svg id="qi-chart" class="interval-chart" viewBox="0 0 620 320" role="img" aria-label="Prediction intervals by symbol"></svg>
+      <div class="plot-legend">
+        <span><i class="dot" style="background:var(--water-green)"></i>Buy</span>
+        <span><i class="dot" style="background:var(--water-rose)"></i>Sell</span>
+        <span><i class="dot" style="background:var(--wait)"></i>Wait</span>
+        <span><i class="dot" style="background:#D7DFE8"></i>90% range (p05–p95)</span>
+        <span><i class="dot" style="background:#9AA7B6"></i>50% range (p25–p75)</span>
+        <span>⏺ point estimate (p50)</span>
+      </div>
+    </section>
+
+    <!-- 3 · Feature importance -->
+    <section class="panel" aria-labelledby="fi-heading">
+      <div class="panel-head">
+        <div><h2 id="fi-heading">特徵重要性 + 穩定性</h2>
+          <p>誤差棒 = walk-forward fold 變異 · 切換模型同 symbol 即時更新</p></div>
+        <div class="controls">
+          <div class="segmented" role="group" aria-label="Model">
+            <button id="fi-ridge" aria-pressed="true">Ridge 係數</button>
+            <button id="fi-gb" aria-pressed="false">GB 重要性</button>
+          </div>
+          <label>Symbol <select id="fi-symbol"></select></label>
+          <span class="tag">提案 3</span>
+        </div>
+      </div>
+      <div class="feat-grid">
+        <div id="feat-bars"></div>
+        <div class="table-wrap">
+          <table id="feat-table">
+            <thead><tr><th scope="col">Feature</th><th scope="col">值</th><th scope="col">± fold 變異</th></tr></thead>
+            <tbody id="feat-body"></tbody>
+          </table>
+          <p class="feat-head" style="margin-top:10px"><span>方向以「+ / −」標示</span><span>深色 = 影響較大</span></p>
+        </div>
+      </div>
+    </section>
+
+    <p class="disclaimer">註：r1 / r5 / r20 = 1 / 5 / 20 日報酬；distance = 偏離 20 日均線；volatility = 20 日波動率；relative_volume = 相對成交量。</p>
+  </main>
+
+<script>
+'use strict';
+/* ---------- deterministic helpers ---------- */
+function rng(seed) {
+  let t = seed >>> 0;
+  return () => {
+    t += 0x6D2B79F5;
+    let x = Math.imul(t ^ t >>> 15, 1 | t);
+    x ^= x + Math.imul(x ^ x >>> 7, 61 | x);
+    return ((x ^ x >>> 14) >>> 0) / 4294967296;
+  };
+}
+const STEPS = 120;
+const MARKET = (() => { const r = rng(77); let v = 0; const a = [0];
+  for (let i = 1; i <= STEPS; i++) { v += 0.00022 + (r() - 0.5) * 0.007; a.push(v); } return a; })();
+
+const MODELS = [
+  { name: 'Ridge（現用）', mae: 0.83, dir: 54.1, ret: 4.2, dd: -8.4, sharpe: 0.62, trades: 14, alpha: 0.00004, beta: 1.00, noise: 0.0050, seed: 11 },
+  { name: 'HistGradientBoosting', mae: 0.79, dir: 57.3, ret: 6.8, dd: -7.1, sharpe: 0.91, trades: 18, alpha: 0.00010, beta: 0.95, noise: 0.0040, seed: 22 },
+  { name: 'RandomForest', mae: 0.81, dir: 55.0, ret: 5.1, dd: -7.9, sharpe: 0.74, trades: 16, alpha: 0.00007, beta: 0.98, noise: 0.0050, seed: 33 },
+  { name: 'Quantile（p50）', mae: 0.82, dir: 55.2, ret: 5.4, dd: -7.5, sharpe: 0.78, trades: 16, alpha: 0.00007, beta: 0.97, noise: 0.0050, seed: 44 },
+  { name: 'Stacking ensemble', mae: 0.77, dir: 58.4, ret: 7.9, dd: -6.6, sharpe: 1.04, trades: 19, alpha: 0.00012, beta: 0.92, noise: 0.0035, seed: 55 },
+];
+function pathOf(m) { const r = rng(m.seed); const out = [0]; let v = 0;
+  for (let i = 1; i <= STEPS; i++) { v += m.alpha + (r() - 0.5) * m.noise; out.push(MARKET[i] * m.beta + v); } return out; }
+
+const signed = (v, d) => (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d);
+
+/* ---------- leaderboard ---------- */
+const METRICS = [
+  { key: 'mae', label: 'MAE', fmt: v => v.toFixed(2) + '%', best: 'min' },
+  { key: 'dir', label: 'Direction accuracy', fmt: v => v.toFixed(1) + '%', best: 'max' },
+  { key: 'ret', label: 'Strategy return', fmt: v => signed(v, 1) + '%', best: 'max' },
+  { key: 'dd', label: 'Max drawdown', fmt: v => signed(v, 1) + '%', best: 'max' },
+  { key: 'sharpe', label: 'Sharpe', fmt: v => v.toFixed(2), best: 'max' },
+  { key: 'trades', label: 'Trades', fmt: v => String(v), best: null },
+];
+let sortKey = 'ret', sortDir = -1, selected = 4; // default: ensemble, sorted by return
+
+function bestMap() {
+  const b = {};
+  for (const m of METRICS) {
+    if (!m.best) continue;
+    b[m.key] = MODELS.reduce((a, c) => (m.best === 'min' ? (c[m.key] < a[m.key] ? c : a) : (c[m.key] > a[m.key] ? c : a)));
+  }
+  return b;
+}
+
+function renderHead() {
+  const tr = document.getElementById('lb-head');
+  tr.innerHTML = '<th scope="col">Model</th>' + METRICS.map(m => {
+    const arrow = m.key === sortKey ? `<span class="arrow">${sortDir < 0 ? '▼' : '▲'}</span>` : '';
+    return `<th scope="col" class="sortable" data-key="${m.key}">${m.label}${arrow}</th>`;
+  }).join('');
+  tr.querySelectorAll('th.sortable').forEach(th => th.addEventListener('click', () => {
+    const k = th.dataset.key;
+    if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = k === 'mae' ? 1 : -1; }
+    renderHead(); renderBody();
+  }));
+}
+
+function renderBody() {
+  const best = bestMap();
+  const rows = MODELS.map((m, i) => ({ m, i }))
+    .sort((a, b) => (a.m[sortKey] - b.m[sortKey]) * sortDir);
+  const tb = document.getElementById('lb-body');
+  tb.innerHTML = rows.map(({ m, i }) => {
+    const cells = METRICS.map(metric => {
+      const cls = metric.best && m[metric.key] === best[metric.key][metric.key] ? ' class="best"' : '';
+      return `<td${cls}>${metric.fmt(m[metric.key])}</td>`;
+    }).join('');
+    return `<tr data-i="${i}" class="${i === selected ? 'selected' : ''}"><th scope="row">${m.name}</th>${cells}</tr>`;
+  }).join('');
+  tb.querySelectorAll('tr').forEach(tr => tr.addEventListener('click', () => {
+    selected = Number(tr.dataset.i); renderBody(); renderEquity();
+  }));
+}
+
+/* ---------- equity curve ---------- */
+function renderEquity() {
+  const m = MODELS[selected];
+  document.getElementById('eq-sub').textContent = `${m.name} · Cumulative return · 120 sessions`;
+  const series = pathOf(m).map(v => v * 100);
+  const bench = MARKET.map(v => v * 100);
+  const all = series.concat(bench);
+  const lo = Math.min(0, ...all), hi = Math.max(0, ...all);
+  const pad = (hi - lo) * 0.08 || 1;
+  const yMin = lo - pad, yMax = hi + pad;
+  const L = 46, R = 14, T = 14, B = 26, W = 520, H = 250;
+  const x = v => L + v * (W - L - R) / STEPS;
+  const y = v => T + (yMax - v) * (H - T - B) / (yMax - yMin);
+  const line = arr => arr.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+  let grid = '';
+  for (let g = 0; g < 5; g++) {
+    const val = yMin + (yMax - yMin) * g / 4;
+    grid += `<line x1="${L}" x2="${W - R}" y1="${y(val)}" y2="${y(val)}" stroke="var(--chart-grid)"/>`;
+    grid += `<text x="${L - 7}" y="${y(val) + 4}" text-anchor="end" class="axis-label">${val.toFixed(1)}%</text>`;
+  }
+  document.getElementById('eq-chart').innerHTML = grid +
+    `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="#C9D2DC"/>` +
+    `<polyline fill="none" stroke="var(--research-benchmark)" stroke-width="1.6" points="${line(bench)}"/>` +
+    `<polyline fill="none" stroke="var(--action)" stroke-width="2.4" points="${line(series)}"/>` +
+    `<text x="${L}" y="${H - 6}" class="axis-label">Held-out start</text>` +
+    `<text x="${W - R}" y="${H - 6}" text-anchor="end" class="axis-label">now</text>`;
+}
+
+/* ---------- quantile intervals ---------- */
+const QUANT = [
+  { s: 'SPY',  p50: 0.41, p25: -0.06, p75: 0.88, p05: -0.30, p95: 1.12 },
+  { s: 'VXUS', p50: -0.22, p25: -0.63, p75: 0.20, p05: -1.05, p95: 0.61 },
+  { s: 'BND',  p50: 0.09, p25: -0.16, p75: 0.34, p05: -0.42, p95: 0.60 },
+  { s: 'AAPL', p50: 0.56, p25: 0.19, p75: 0.93, p05: -0.18, p95: 1.30 },
+  { s: 'MSFT', p50: -0.47, p25: -0.85, p75: -0.09, p05: -1.24, p95: 0.30 },
+  { s: 'NVDA', p50: 0.73, p25: 0.32, p75: 1.14, p05: -0.10, p95: 1.56 },
+];
+const THRESH = 0.30;
+const ACT = {
+  Buy:  { main: '#326850', tint: '#D4E9DB', tint2: '#BADAC5', label: 'Buy' },
+  Sell: { main: '#9C4557', tint: '#F1DCE5', tint2: '#EAC8D2', label: 'Sell' },
+  Wait: { main: '#8A97A6', tint: '#E8EDF2', tint2: '#D7DFE8', label: 'Wait' },
+};
+function actionOf(q) { return q.p50 >= THRESH ? 'Buy' : q.p50 <= -THRESH ? 'Sell' : 'Wait'; }
+
+function renderIntervals() {
+  const dMin = -1.4, dMax = 1.7;
+  const W = 620, L = 70, R = 90, T = 46, rowH = 44, H = 46 + QUANT.length * rowH + 10;
+  const x = v => L + (v - dMin) / (dMax - dMin) * (W - L - R);
+  const svg = document.getElementById('qi-chart');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  let out = '';
+  // threshold guides
+  for (const [t, label] of [[THRESH, '+0.30%'], [-THRESH, '−0.30%']]) {
+    out += `<line x1="${x(t)}" x2="${x(t)}" y1="${T}" y2="${H - 10}" stroke="#C6CDD6" stroke-dasharray="3 3"/>`;
+    out += `<text x="${x(t)}" y="${18}" text-anchor="middle" class="axis-label" fill="#6B7A8C">${label}</text>`;
+  }
+  out += `<line x1="${x(0)}" x2="${x(0)}" y1="${T}" y2="${H - 10}" stroke="#C9D2DC"/>`;
+  out += `<text x="${x(0)}" y="${18}" text-anchor="middle" class="axis-label">0%</text>`;
+  QUANT.forEach((q, i) => {
+    const cy = T + i * rowH + rowH / 2;
+    const a = ACT[actionOf(q)];
+    // track
+    out += `<line x1="${x(dMin)}" x2="${x(dMax)}" y1="${cy}" y2="${cy}" stroke="var(--chart-grid)"/>`;
+    // 90% band
+    out += `<rect x="${x(q.p05)}" width="${Math.max(2, x(q.p95) - x(q.p05))}" y="${cy - 4}" height="8" rx="4" fill="${a.tint}"/>`;
+    // 50% band
+    out += `<rect x="${x(q.p25)}" width="${Math.max(2, x(q.p75) - x(q.p25))}" y="${cy - 7}" height="14" rx="4" fill="${a.tint2}"/>`;
+    // point
+    out += `<circle cx="${x(q.p50)}" cy="${cy}" r="4.5" fill="${a.main}" stroke="white" stroke-width="1.5"/>`;
+    // labels
+    out += `<text x="8" y="${cy + 1}" font-weight="700" font-size="13" fill="var(--ink)">${q.s}</text>`;
+    out += `<text x="8" y="${cy + 15}" font-size="11" fill="${a.main}" font-weight="700">${a.label}</text>`;
+    out += `<text x="${W - R + 8}" y="${cy + 4}" font-size="12" font-weight="700" fill="${a.main}">${signed(q.p50, 2)}%</text>`;
+    // hover tooltip
+    out += `<rect x="0" y="${cy - rowH / 2 + 4}" width="${W}" height="${rowH - 4}" fill="transparent">
+      <title>${q.s} · p05 ${signed(q.p05, 2)}% · p25 ${signed(q.p25, 2)}% · p50 ${signed(q.p50, 2)}% · p75 ${signed(q.p75, 2)}% · p95 ${signed(q.p95, 2)}%</title></rect>`;
+  });
+  svg.innerHTML = out;
+}
+
+/* ---------- feature importance ---------- */
+const FEATURES = [
+  { k: 'r1', label: '1-day return', hint: '1日報酬', gb: 12, r: 0.06, rsd: 0.05 },
+  { k: 'r5', label: '5-day return', hint: '5日報酬', gb: 18, r: -0.04, rsd: 0.06 },
+  { k: 'r20', label: '20-day return', hint: '20日報酬', gb: 24, r: 0.09, rsd: 0.07 },
+  { k: 'distance', label: 'Distance from 20d MA', hint: '偏離20日均線', gb: 22, r: 0.11, rsd: 0.09 },
+  { k: 'volatility', label: '20-day volatility', hint: '20日波動率', gb: 15, r: -0.07, rsd: 0.06 },
+  { k: 'relative_volume', label: 'Relative volume', hint: '相對成交量', gb: 9, r: 0.03, rsd: 0.04 },
+];
+const SYMS = ['SPY', 'VXUS', 'BND', 'AAPL', 'MSFT', 'NVDA'];
+function sf(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 0.82 + (h % 40) / 100; }
+let fiMode = 'ridge', fiSymbol = 'SPY';
+
+function renderFeatures() {
+  const f = sf(fiSymbol);
+  const rows = FEATURES.map(ft => {
+    if (fiMode === 'gb') {
+      const val = ft.gb * f, sd = val * 0.28;
+      return { ...ft, val, sd, kind: 'gb', sign: '+' };
+    }
+    const val = ft.r * (0.7 + f * 0.4), sd = ft.rsd;
+    return { ...ft, val, sd, kind: val >= 0 ? 'pos' : 'neg', sign: val >= 0 ? '+' : '−' };
+  });
+  const maxAbs = Math.max(...rows.map(r => Math.abs(r.val) + r.sd)) || 1;
+  const scale = 46 / maxAbs; // % of track width for one unit
+  const bars = document.getElementById('feat-bars');
+  bars.innerHTML = rows.map(r => {
+    const px = Math.abs(r.val) * scale;
+    const wLo = (r.val - r.sd) * scale, wHi = (r.val + r.sd) * scale;
+    const whiskerLeft = 50 + wLo, whiskerWidth = Math.max(0.5, wHi - wLo);
+    const barLeft = r.val >= 0 ? 50 : 50 - px;
+    const barWidth = Math.max(2, px);
+    return `<div class="feat-row">
+      <div class="feat-label">${r.label}<small>${r.hint}</small></div>
+      <div class="feat-track">
+        <div class="feat-zero"></div>
+        <div class="feat-whisker" style="left:${whiskerLeft.toFixed(2)}%;width:${whiskerWidth.toFixed(2)}%"></div>
+        <div class="feat-bar ${r.kind}" style="left:${barLeft.toFixed(2)}%;width:${barWidth.toFixed(2)}%"></div>
+      </div>
+      <div class="feat-value">${r.sign}${Math.abs(r.val).toFixed(2)}<small>± ${r.sd.toFixed(2)}</small></div>
+    </div>`;
+  }).join('');
+  const tb = document.getElementById('feat-body');
+  tb.innerHTML = rows.map(r =>
+    `<tr><th scope="row">${r.label}</th><td>${r.sign}${Math.abs(r.val).toFixed(2)}</td><td>± ${r.sd.toFixed(2)}</td></tr>`).join('');
+}
+
+function setupFeatures() {
+  const sel = document.getElementById('fi-symbol');
+  sel.innerHTML = SYMS.map(s => `<option${s === fiSymbol ? ' selected' : ''}>${s}</option>`).join('');
+  sel.addEventListener('change', e => { fiSymbol = e.target.value; renderFeatures(); });
+  document.getElementById('fi-ridge').addEventListener('click', () => setMode('ridge'));
+  document.getElementById('fi-gb').addEventListener('click', () => setMode('gb'));
+}
+function setMode(mode) {
+  fiMode = mode;
+  document.getElementById('fi-ridge').setAttribute('aria-pressed', String(mode === 'ridge'));
+  document.getElementById('fi-gb').setAttribute('aria-pressed', String(mode === 'gb'));
+  renderFeatures();
+}
+
+/* ---------- init ---------- */
+renderHead(); renderBody(); renderEquity(); renderIntervals(); setupFeatures(); renderFeatures();
+</script>
+</body>
+</html>

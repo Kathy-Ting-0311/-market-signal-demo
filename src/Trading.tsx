@@ -132,6 +132,7 @@ export function OrderLedger({ orders, external, focusOrder, unread = [] }: {
         <th scope="col">Order</th><th scope="col">Limit</th><th scope="col">{t('Status')}</th>
       </tr></thead><tbody>{all.map((order) => <tr key={order.client_order_id}>
         <th scope="row">{t('{side} {quantity} shares of {symbol}', { side: t(sideName(order.side)), quantity: number(order.quantity), symbol: order.symbol })}
+          {order.auto && <span className="tag auto">{t('Auto')}</span>}
           {order.approved_at && <small>{dateHKT(order.approved_at)}</small>}</th>
         <td>{order.limit_price ? money(order.limit_price) : '—'}</td>
         <td><span className={`tag ${order.status === 'filled' ? 'buy' : order.status === 'rejected' ? 'sell' : 'wait'}`}>

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { number, useText } from './i18n';
 import { StackedWeights, WeightsTable } from './Allocation';
-import { api, dateHKT, messageOf, money, pct, returnText, signed, type Backtest, type RebalanceComparison, type ReportData } from './api';
+import { api, dateHKT, messageOf, money, pct, returnText, signed, type Backtest, type RebalanceComparison, type ReportData, type Signal } from './api';
+import { compactMoney, FanChart, ReturnHistogram, SignalBars } from './Projection';
 
 const W = 520, H = 232, L = 62, R = 20, T = 15, B = 35;
 type Line = { color: string; points: [number, number][] };
@@ -87,12 +88,15 @@ export function Report({ questionnaire }: { questionnaire: () => void }) {
   const [modelError, setModelError] = useState('');
   const [comparison, setComparison] = useState<RebalanceComparison>();
   const [comparisonStatus, setComparisonStatus] = useState('Loading policies…');
+  const [signals, setSignals] = useState<Signal[]>([]);
   useEffect(() => {
     const controller = new AbortController();
     void api<ReportData>('/allocation', { signal: controller.signal }).then(setReport)
       .catch((error) => { if (!controller.signal.aborted) setFailure(messageOf(error)); });
     void api<typeof models>('/backtests', { signal: controller.signal }).then(setModels)
       .catch((error) => { if (!controller.signal.aborted) setModelError(messageOf(error)); });
+    void api<Signal[]>('/signals', { signal: controller.signal }).then(setSignals)
+      .catch(() => { /* Signals are optional for this report. */ });
     void api<RebalanceComparison | { comparison: null }>('/rebalance/backtest', { signal: controller.signal }).then((result) => {
       if ('strategies' in result) setComparison(result);
       else setComparisonStatus('An allocation and enough aligned held-out data are required.');
@@ -114,6 +118,7 @@ export function Report({ questionnaire }: { questionnaire: () => void }) {
   });
   const right = Math.max(.01, ...frontier.map((point) => point.volatility), ...markers.map((point) => point.x));
   const points = report?.backtest ?? [];
+  const projection = report?.projection;
   return <div className="report">
     <div className="page-heading"><div><p className="eyebrow">{t('Portfolio research')}</p><h1>{t('Allocation report')}</h1>
       <p>{report ? `${report.source} · Generated ${dateHKT(report.generated_at)}` : 'Risk, allocation and strategy backtests'}</p></div>
@@ -164,6 +169,24 @@ export function Report({ questionnaire }: { questionnaire: () => void }) {
         <WeightsTable rows={report.allocation} />
         <p>Targets use unrounded weights and current account equity. Reviews use whole shares and show the estimated effect of outstanding orders separately.</p>
       </section>
+      {projection && <div className="report-grid">
+        <section className="panel report-panel">
+          <h2>{t('Forward projection')}</h2><p>{t('Monte Carlo simulation')} · {projection.paths} paths · {projection.horizon_days} sessions</p>
+          <FanChart projection={projection} />
+          <div className="plot-legend">
+            <span><i className="dot" style={{ background: 'var(--action)' }} />{t('Median')}</span>
+            <span><i className="dot" style={{ background: 'rgba(64, 86, 126, .22)' }} />{t('50% range')}</span>
+            <span><i className="dot" style={{ background: 'rgba(64, 86, 126, .10)' }} />{t('90% range')}</span>
+          </div>
+          <p>{t('Projected value')} {t('Today')} {compactMoney(projection.start, 'USD')} · {t('Median')} {t('1 year')} {compactMoney(projection.fan.at(-1)!.median, 'USD')}.</p>
+        </section>
+        <section className="panel report-panel">
+          <h2>{t('One-year return distribution')}</h2><p>Simulated annual returns of the target allocation</p>
+          <ReturnHistogram projection={projection} />
+          <p>{t('Mean')} {signed(projection.annual.mean)} · {t('Median')} {signed(projection.annual.median)} · 5th percentile {signed(projection.annual.p05)} · 95th percentile {signed(projection.annual.p95)}</p>
+          <p>{t('Value at Risk (95%)')} {signed(-projection.risk.var_95)} · {t('Value at Risk (99%)')} {signed(-projection.risk.var_99)} · {t('Expected Shortfall (95%)')} {signed(-projection.risk.es_95)}</p>
+        </section>
+      </div>}
       <div className="report-grid">
         <section className="panel report-panel">
           <h2>{t(report.comparison_baseline ? 'Risk and return' : 'Efficient frontier')}</h2><p>Annualized historical estimates</p>
@@ -201,6 +224,16 @@ export function Report({ questionnaire }: { questionnaire: () => void }) {
         </section>
       </div>
     </>}
+    <section className="panel report-panel">
+      <h2>{t('Ridge forecast')}</h2><p>{t('Predicted return · next open → third close')} · ±{pct(signals.find((s) => s.predicted !== null)?.threshold ?? .003, 1)} {t('Threshold')}</p>
+      {signals.length ? <><SignalBars signals={signals} />
+        <div className="plot-legend">
+          <span><i className="dot" style={{ background: '#326850' }} />{t('Buy signal')}</span>
+          <span><i className="dot" style={{ background: '#9C4557' }} />{t('Sell signal')}</span>
+          <span><i className="dot" style={{ background: '#8A97A6' }} />{t('Wait')}</span>
+        </div></> : <p className="empty-row">Waiting for completed daily data.</p>}
+      <p>The Ridge model predicts the return from the next session open through the third session close. A forecast above +0.30% is a Buy, below −0.30% a Sell, and otherwise Wait.</p>
+    </section>
     <RebalancingComparison comparison={comparison} status={comparisonStatus} />
     <section className="panel report-panel">
       <div className="panel-head"><div><h2>{t('Trade timing backtest')}</h2><p>Ridge Regression · Held-out historical estimates</p></div>

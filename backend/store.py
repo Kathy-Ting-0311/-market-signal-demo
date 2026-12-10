@@ -70,6 +70,16 @@ CREATE TABLE IF NOT EXISTS fill_notifications (
     created_at TEXT NOT NULL, read_at TEXT, position_qty REAL,
     PRIMARY KEY(scope, brokerage_id)
 );
+CREATE TABLE IF NOT EXISTS auto_trade_control (
+    scope TEXT PRIMARY KEY, enabled INTEGER NOT NULL, dry_run INTEGER NOT NULL, halted INTEGER NOT NULL,
+    halt_reason TEXT, failures INTEGER NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS auto_trade_events (
+    id INTEGER PRIMARY KEY, scope TEXT NOT NULL, ny_date TEXT, created_at TEXT NOT NULL, outcome TEXT NOT NULL,
+    reason TEXT, symbol TEXT, side TEXT, quantity REAL, notional REAL, draft_id TEXT, client_order_id TEXT,
+    detail TEXT
+);
+CREATE INDEX IF NOT EXISTS auto_trade_events_scope ON auto_trade_events(scope, id);
 """
 
 

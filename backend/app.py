@@ -21,12 +21,13 @@ from fastapi.staticfiles import StaticFiles
 
 from .assets import DEFAULTS, LIMIT, canonical, result as asset_result, search
 from .custom import AnalysisError, activated_report, activation_issues, public_analysis, run_analysis
+from .auto_trade import AutoTrader
 from .broker import MODES, Alpaca, Simulation
 from .comparison import compare, convert_allocation_history
 from .market import CALENDAR, PAIRS, ET, Market, completed, is_open, iso, now, session_status
 from .orders import Trading, allocation_view
 from .performance import PerformanceHistory
-from .research import allocation, current_estimate, update_signals
+from .research import allocation, current_estimate, simulate_projection, update_signals
 from .risk import ASSETS, QUESTIONS, SYMBOLS
 from .store import Store, pack, unpack
 from .stream import FEEDS, MarketStream
@@ -78,6 +79,7 @@ def create_app(database=None, replay=None, broker=None, stream=None):
     dataset = "replay-2025-11-28" if market.replay else "yahoo"
     scope = hashlib.sha256(f"{user or 'local-owner'}|{broker.mode}|{getattr(broker, 'account_id', broker.account)}|{dataset}".encode()).hexdigest()
     trading = Trading(store, broker, market)
+    auto_trader = AutoTrader(store, broker.mode)
     history = PerformanceHistory(store, market, trading)
     notifications = trading.notifications
     viewers = 0
@@ -254,6 +256,27 @@ def create_app(database=None, replay=None, broker=None, stream=None):
                     "message": "Complete the risk questionnaire to generate a rebalancing draft."}
         return trading.plan(owner, saved["allocation_id"], saved["report"], saved["assessment"], records, snapshot, version)
 
+    def build_projection(report, snapshot):
+        if report is None or report.get("mean") is None or report.get("cov") is None:
+            return None
+        try:
+            paths = max(1, int(os.getenv("TAVRENIQ_PROJECTION_PATHS", "1000")))
+        except ValueError:
+            paths = 1000
+        try:
+            horizon = max(1, int(os.getenv("TAVRENIQ_PROJECTION_HORIZON", "252")))
+        except ValueError:
+            horizon = 252
+        start = snapshot["value"] if snapshot.get("value") else 100.
+        override = os.getenv("TAVRENIQ_PROJECTION_START", "")
+        if override:
+            try:
+                start = float(override)
+            except ValueError:
+                pass
+        return simulate_projection(report["weights"], report["mean"], report["cov"], report.get("risk_assets"),
+                                   paths=paths, steps=horizon, start=max(0., start))
+
     async def schedule():
         interval = int(os.getenv("TAVRENIQ_SIGNAL_POLL_SECONDS", "60"))
         delay = int(os.getenv("TAVRENIQ_AFTER_CLOSE_MINUTES", "20"))
@@ -270,6 +293,15 @@ def create_app(database=None, replay=None, broker=None, stream=None):
                 except Exception:
                     logging.getLogger(__name__).exception("After-close signal refresh failed")
             await asyncio.sleep(max(15, interval))
+
+    async def auto_trade():
+        interval = max(15, auto_trader.limits()["poll_seconds"])
+        while True:
+            try:
+                await asyncio.to_thread(auto_trader.run, scope, market, trading, effective_profile, plan, signals)
+            except Exception:
+                logging.getLogger(__name__).exception("Auto-trade evaluation failed")
+            await asyncio.sleep(interval)
 
     async def monitor_market():
         queue = stream.register()
@@ -333,29 +365,64 @@ def create_app(database=None, replay=None, broker=None, stream=None):
         extra = {row["symbol"] for row in rows if row["list"] == "watchlist"}
         return (set(DEFAULTS) - hidden) | extra | trading.holdings.get(owner, set())
 
+    background_tasks: list[asyncio.Task] = []
+
+    def start_background():
+        if background_tasks:
+            return
+        if not market.replay and os.getenv("TAVRENIQ_AUTO_SIGNALS", "true") == "true":
+            background_tasks.append(asyncio.create_task(schedule()))
+        if not market.replay and stream.enabled and stream.feed in {"iex", "sip"}:
+            background_tasks.append(asyncio.create_task(monitor_market()))
+        if auto_trader.deployment_enabled():
+            background_tasks.append(asyncio.create_task(auto_trade()))
+
+    async def stop_background():
+        nonlocal background_tasks
+        tasks, background_tasks = background_tasks, []
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
     @asynccontextmanager
     async def lifespan(_app):
-        tasks = []
-        if not market.replay and os.getenv("TAVRENIQ_AUTO_SIGNALS", "true") == "true":
-            tasks.append(asyncio.create_task(schedule()))
-        if not market.replay and stream.enabled and stream.feed in {"iex", "sip"}:
-            tasks.append(asyncio.create_task(monitor_market()))
+        start_background()
         try:
             yield
         finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            await stop_background()
         await stream.close()
         for adapter in {market, chart_market, replay_market}:
             adapter.pool.shutdown(wait=False, cancel_futures=True)
 
     api = FastAPI(title="Tavreniq", lifespan=lifespan)
     api.state.market, api.state.store, api.state.trading = market, store, trading
+    api.state.auto_trader = auto_trader
     api.state.chart_market = chart_market
     api.state.stream = stream
     api.state.notifications = notifications
     api.state.refresh_signals = lambda: signals(True)
+
+    async def apply_data_mode(replay: bool):
+        nonlocal market, chart_market, replay_market, dataset, scope, broker, trading, history, notifications
+        await stop_background()
+        for adapter in {market, chart_market, replay_market}:
+            adapter.pool.shutdown(wait=False, cancel_futures=True)
+        market = Market(replay)
+        chart_market = Market(False) if market.replay else market
+        replay_market = market if market.replay else Market(True)
+        dataset = "replay-2025-11-28" if market.replay else "yahoo"
+        broker = Simulation(store, market)
+        scope = hashlib.sha256(
+            f"{user or 'local-owner'}|{broker.mode}|{getattr(broker, 'account_id', broker.account)}|{dataset}".encode()).hexdigest()
+        trading = Trading(store, broker, market)
+        history = PerformanceHistory(store, market, trading)
+        notifications = trading.notifications
+        api.state.market, api.state.trading = market, trading
+        api.state.chart_market = chart_market
+        api.state.notifications = notifications
+        api.state.refresh_signals = lambda: signals(True)
+        start_background()
 
     @api.get("/api/health")
     def health():
@@ -363,6 +430,20 @@ def create_app(database=None, replay=None, broker=None, stream=None):
 
     @api.get("/api/config")
     def config(_owner=Depends(authorized)):
+        return {"mode": broker.mode, "mode_label": MODES[broker.mode], "replay": market.replay,
+                "symbols": SYMBOLS, "market_time": iso(market.clock()), "account": broker.account,
+                "session": session_status(market.clock()), "submission_open": is_open(market.execution_clock()),
+                "stream_auth": bool(user), "onboarding_complete": profile(_owner) is not None}
+
+    @api.post("/api/data-mode")
+    async def switch_data_mode(body: dict[str, Any], _owner=Depends(mutation)):
+        requested = body.get("replay")
+        if type(requested) is not bool:
+            raise HTTPException(422, "Choose Replay or Yahoo market data.")
+        if broker.mode != "local":
+            raise HTTPException(409, "Data mode switching is available in local simulation. Alpaca requires Yahoo data.")
+        if requested != market.replay:
+            await apply_data_mode(requested)
         return {"mode": broker.mode, "mode_label": MODES[broker.mode], "replay": market.replay,
                 "symbols": SYMBOLS, "market_time": iso(market.clock()), "account": broker.account,
                 "session": session_status(market.clock()), "submission_open": is_open(market.execution_clock()),
@@ -595,11 +676,13 @@ def create_app(database=None, replay=None, broker=None, stream=None):
         review = plan(owner, saved, signals() if saved else {}, snapshot, version)
         performance = account_returns(snapshot, trading.broker, market, fx)
         history.observe_local(owner, snapshot)
+        projection = build_projection(saved["report"] if saved else None, snapshot)
         return {**snapshot, "allocation": review.get("allocation", allocation_view(snapshot)),
                 "assessment": saved["assessment"] if saved else None, "draft": review["draft"],
                 "breaches": review["breaches"], "review": review, "fx": fx, "performance": performance,
                 "fallback": saved["report"]["fallback"] if saved else None,
-                "target_note": saved["report"].get("target_note") if saved else None}
+                "target_note": saved["report"].get("target_note") if saved else None,
+                "projection": projection}
 
     @api.get("/api/allocation")
     def report(owner=Depends(ready_owner)):
@@ -613,9 +696,10 @@ def create_app(database=None, replay=None, broker=None, stream=None):
         rows = allocation_view(snapshot, result, draft)
         current = current_estimate(market, result, rows)
         result["backtest"] = convert_allocation_history(result["backtest"], market.fx_history())
+        projection = build_projection(result, snapshot)
         return {"assessment": saved["assessment"], "allocation_id": saved["allocation_id"], "allocation": rows,
                 **{key: value for key, value in result.items() if key not in {"mean", "cov", "profile_at_generation", "custom_spec"}},
-                "current": current}
+                "current": current, "projection": projection}
 
     @api.get("/api/rebalance/backtest")
     def rebalancing_backtest(owner=Depends(ready_owner)):
@@ -651,6 +735,30 @@ def create_app(database=None, replay=None, broker=None, stream=None):
         if not saved:
             raise HTTPException(409, "Complete the risk questionnaire before approving an order.")
         return trading.approve(owner, draft_id, saved["assessment"])
+
+    @api.get("/api/auto-trade")
+    def auto_trade_state(owner=Depends(ready_owner)):
+        return auto_trader.state(owner, market)
+
+    @api.post("/api/auto-trade")
+    def auto_trade_configure(body: dict[str, Any], owner=Depends(ready_mutation)):
+        auto_trader.configure(owner, body)
+        return auto_trader.state(owner, market)
+
+    @api.post("/api/auto-trade/halt")
+    def auto_trade_halt(body: dict[str, Any] | None = None, owner=Depends(ready_mutation)):
+        auto_trader.halt(owner, (body or {}).get("reason"))
+        return auto_trader.state(owner, market)
+
+    @api.post("/api/auto-trade/resume")
+    def auto_trade_resume(owner=Depends(ready_mutation)):
+        auto_trader.resume(owner)
+        return auto_trader.state(owner, market)
+
+    @api.post("/api/auto-trade/run")
+    def auto_trade_run(owner=Depends(ready_mutation)):
+        result = auto_trader.run(owner, market, trading, effective_profile, plan, signals)
+        return {"result": result, "state": auto_trader.state(owner, market)}
 
     @api.get("/api/orders")
     def orders(owner=Depends(ready_owner)):

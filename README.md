@@ -1,6 +1,6 @@
 # Tavreniq
 
-Tavreniq is the COM3115 Track 2 portfolio allocation and trade timing MVP. The dashboard takes an investor from a 12-question risk profile through a constrained ETF allocation, market and model research, and individually approved whole-share limit orders. The default account is a local Paper simulation.
+Tavreniq is the COM3115 Track 2 portfolio allocation and trade timing MVP. The dashboard takes an investor from a 12-question risk profile through a constrained ETF allocation, market and model research, and whole-share limit orders that require individual approval, with an opt-in automated mode. The default account is a local Paper simulation.
 
 ## Start locally
 
@@ -47,8 +47,16 @@ Copy `.env.example` for the available options. Credentials are read by FastAPI f
 | `ALPACA_LIVE_ACCOUNT_ID`, `ALPACA_LIVE_KEY`, `ALPACA_LIVE_SECRET` | Separate, eligible Alpaca Live account and Live credentials. |
 | `ALPACA_QUOTE_FEED` | `iex` by default. Use `sip` if the account is entitled to it. |
 | `TAVRENIQ_AUTO_SIGNALS`, `TAVRENIQ_AFTER_CLOSE_MINUTES`, `TAVRENIQ_SIGNAL_POLL_SECONDS` | Defaults are `true`, 20 minutes after close, and a 60-second schedule poll. The job waits for the completed daily bar and generates one result per symbol and session. |
+| `TAVRENIQ_AUTO_TRADE`, `TAVRENIQ_AUTO_TRADE_LIVE` | Both default `false`. The first is the deployment switch for opt-in automated submission; the second additionally allows it in Alpaca Live. |
+| `TAVRENIQ_AUTO_TRADE_DRY_RUN` | Initial dry-run state for a new account. Default `true`; the owner can change it in Settings. |
+| `TAVRENIQ_AUTO_TRADE_MAX_NOTIONAL`, `TAVRENIQ_AUTO_TRADE_DAILY_NOTIONAL`, `TAVRENIQ_AUTO_TRADE_MAX_ORDERS_PER_DAY` | Defaults USD 25,000 per order, USD 50,000 per New York session, and three submitted orders per session. |
+| `TAVRENIQ_AUTO_TRADE_SYMBOLS`, `TAVRENIQ_AUTO_TRADE_TRIGGERS` | Optional comma-separated symbol allowlist (empty means all eligible symbols) and triggers; defaults include hard limits, available cash, tolerance drift and zero-target exits. |
+| `TAVRENIQ_AUTO_TRADE_POLL_SECONDS` | Automated evaluation interval during the regular session. Default `60`, minimum `15`. |
 | `TAVRENIQ_DRIFT_ABSOLUTE`, `TAVRENIQ_DRIFT_RELATIVE` | Default fractions `0.05` and `0.25`. The smaller of the absolute amount and the relative fraction of an asset's target sets its band. |
 | `TAVRENIQ_FX_MAX_AGE_SECONDS` | Maximum market age of the latest completed USD/HKD bar for reserve decisions. The default is `21600` (six hours). |
+| `TAVRENIQ_PROJECTION_PATHS` | Number of Monte Carlo paths for the forward projection fan and return distribution. The default is `1000`. |
+| `TAVRENIQ_PROJECTION_HORIZON` | Projection horizon in trading sessions. The default is `252` (one year). |
+| `TAVRENIQ_PROJECTION_START` | Optional fixed starting value for the projection. When unset, the projection starts from the account's current equity. |
 
 The unauthenticated local simulation is a single-user workspace for loopback. In Alpaca modes the backend checks account ownership against the configured account ID on brokerage access and verifies the account is active before drafting or submitting. Approval in every mode requires a regular exchange session and a refreshed quote. Alpaca uses a bid or ask at most 90 seconds old. After-hours previews may use the last available regular-session price and must be rechecked before submission. Authorization applies server-side in both modes. Alpaca returns account equity, cash, position marks and cumulative order fills. The dashboard shows the average execution price for partial and completed fills.
 
@@ -87,7 +95,7 @@ A restricted profile can model 5% AAPL as **Hypothetical**. The result explains 
 ## Notifications, review, and appearance
 
 - Open the bell to see unread alerts for the current account and mode. The same-origin, authenticated notification stream sends change notices. The inbox reloads from SQLite and checks periodically when the stream disconnects. On a reverse proxy, turn off response buffering for `/api/notifications/stream`. Alerts remain available after reconnecting or refreshing. One ongoing risk episode updates its existing entry. Partial fills, broker rejections, and unresolved submissions link to Orders. A full fill uses the same read state for the inbox and completion modal.
-- Alert actions recheck the linked plan, market observation, or order. An expired or replaced preview directs you to the latest plan. For a key-free demo, use Replay, complete the questionnaire with USD 50,000 investable funds and a USD 49,000 near-term withdrawal, then open the cash-floor alert. The sell preview shows the current USD shortfall, estimated gross proceeds, and projected shortfall after a full fill. Any follow-up purchase funded by the sale waits for broker-confirmed proceeds. Review actions open details. Only **Approve & Submit** can place the displayed order.
+- Alert actions recheck the linked plan, market observation, or order. An expired or replaced preview directs you to the latest plan. For a key-free demo, use Replay, complete the questionnaire with USD 50,000 investable funds and a USD 49,000 near-term withdrawal, then open the cash-floor alert. The sell preview shows the current USD shortfall, estimated gross proceeds, and projected shortfall after a full fill. Any follow-up purchase funded by the sale waits for broker-confirmed proceeds. Review actions open details. By default, only **Approve & Submit** can place the displayed order; an armed auto-trade policy can submit the same draft without a second confirmation.
 - Market Shock Mode watches held and watchlisted symbols while the app has an open notification stream. With a fresh Alpaca IEX or SIP trade and a previous regular close from the same feed, it starts at an absolute 5% move and ends at 3% or at the session close. Set `TAVRENIQ_SHOCK_START` and `TAVRENIQ_SHOCK_END` to override those fractions. A shock pauses unsubmitted drafts for the affected symbol. Submitted orders continue through reconciliation. Delayed feeds and Replay playback do not trigger shock alerts.
 - Settings saves language and gain/loss colors independently in the browser. Language defaults to a supported browser preference, with English as fallback. Saved alerts render from structured events in English or Hong Kong Traditional Chinese. Hong Kong display time and New York session dates retain their original meanings. Orders and execution amounts stay in USD.
 
@@ -98,6 +106,17 @@ Force a signal update via **Refresh signals** in the dashboard or run:
 ```
 
 The CLI writes signals to the configured SQLite file. After-close scheduling uses the same service. Run one FastAPI process for the shared upstream stream, stream tickets and in-process scheduler.
+
+## Automated trading (opt-in)
+
+Manual approval is the default. Auto trade is a second, independent switch: the server must opt in with `TAVRENIQ_AUTO_TRADE=true`, and the account owner must then arm it in **Settings → Automated trading**. Either switch turns it off. The server-side switch is checked again on every evaluation, so a restart or a configuration change cannot leave an unattended order path running.
+
+- Defaults are dry run on, all four rebalance triggers, USD 25,000 per order, USD 50,000 per New York session, three submitted orders per session, evaluation every 60 seconds, and every eligible symbol. Narrow them with the `TAVRENIQ_AUTO_TRADE_*` variables.
+- Automated submission still goes through the approval service. The draft must be the latest and unexpired, the trigger and whole-share quantity are recomputed, the quote must be fresh, the regular session must be open, no other order may be outstanding, and the Market Shock pause applies. The client order ID is derived from the draft, so a timed-out response is reconciled instead of sent twice.
+- Dry run evaluates the plan, records the decision, and does not submit. The audit log records arming, disarming, dry runs, submissions, and guardrail blocks, with the symbol, side, quantity, notional and order reference.
+- **Halt** disarms the mode and blocks evaluation until the owner resumes it. Three consecutive evaluation errors halt it automatically. No automated path can re-arm itself.
+- Alpaca Live needs the separate `TAVRENIQ_AUTO_TRADE_LIVE=true`; Paper and local simulation do not. Replay makes a complete demonstration: arm the mode, run an evaluation with dry run on, turn dry run off, run it again, and the simulated order appears in Orders with an **Auto** tag and fills on a later poll.
+- Run one API process. The scheduler and its evaluation lock are in-process; the ledger checks still serialise submissions, but a second process would evaluate independently and make the daily budget harder to reason about.
 
 ## Verification and deployment
 

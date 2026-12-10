@@ -175,6 +175,70 @@ def portfolio_backtest(returns, policy):
     return points
 
 
+def simulate_projection(weights, mean, cov, assets=None, paths=1000, steps=252, seed=17, start=100.):
+    """Forward Monte Carlo fan for a target allocation.
+
+    Uses the allocation's annualized mean and covariance to sample a
+    log-normal portfolio path. USD carries zero mean, volatility and
+    covariance in the model, so cash simply dampens the drift and noise.
+    `start` is the value the paths grow from, 100 by default for an index.
+    """
+    if mean is None or cov is None:
+        return None
+    start = float(start)
+    symbols = list(assets) if assets else list(weights)
+    try:
+        w = np.asarray([float(weights.get(s, 0.)) for s in symbols], dtype=float)
+        mu = np.asarray(mean, dtype=float)
+        sigma = np.asarray(cov, dtype=float)
+    except (TypeError, ValueError):
+        return None
+    if w.size != mu.size or sigma.shape != (mu.size, mu.size):
+        return None
+    if abs(float(w.sum()) - 1.) > 1e-6 or bool((w < -1e-9).any()):
+        return None
+    port_mu = float(w @ mu)
+    port_var = float(w @ sigma @ w)
+    if not np.isfinite(port_mu) or not np.isfinite(port_var) or port_var < 0:
+        return None
+    vol = float(np.sqrt(max(0., port_var)))
+    dt = 1. / ANNUAL
+    drift = (port_mu - .5 * port_var) * dt
+    diffuse = vol * np.sqrt(dt)
+    rng = np.random.default_rng(seed)
+    log_returns = drift + diffuse * rng.standard_normal((paths, steps))
+    values = np.column_stack([np.full(paths, start), start * np.exp(np.cumsum(log_returns, axis=1))])
+
+    stride = max(1, steps // 12)
+
+    def fan_point(day):
+        col = values[:, day]
+        return {"day": day, "median": float(np.percentile(col, 50)), "p05": float(np.percentile(col, 5)),
+                "p25": float(np.percentile(col, 25)), "p75": float(np.percentile(col, 75)),
+                "p95": float(np.percentile(col, 95))}
+
+    fan = [fan_point(day) for day in range(0, steps + 1, stride)]
+    if fan[-1]["day"] != steps:
+        fan.append(fan_point(steps))
+
+    returns = values[:, -1] / start - 1.
+    p01, p05 = float(np.percentile(returns, 1)), float(np.percentile(returns, 5))
+    tail = returns[returns <= p05]
+    lo, hi = float(np.percentile(returns, 1)), float(np.percentile(returns, 99))
+    if not hi > lo:
+        hi = lo + 1e-6
+    counts, edges = np.histogram(returns, bins=24, range=(lo, hi))
+    return {
+        "horizon_days": steps, "paths": paths, "start": start,
+        "annual": {"mean": float(returns.mean()), "median": float(np.percentile(returns, 50)),
+                   "p05": p05, "p95": float(np.percentile(returns, 95)), "volatility": vol},
+        "risk": {"var_95": -p05, "var_99": -p01,
+                 "es_95": float(-tail.mean()) if tail.size else -p05},
+        "fan": fan,
+        "histogram": {"edges": [float(e) for e in edges], "counts": [int(c) for c in counts]},
+    }
+
+
 def model_data(frame):
     if frame.empty:
         return pd.DataFrame()

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Allocation } from './Allocation';
+import { AutoTrade } from './AutoTrade';
 import { AllocationAnalysis } from './AllocationAnalysis';
 import { MarketChart } from './MarketChart';
 import { AssessmentSummary, Questionnaire } from './Questionnaire';
@@ -53,6 +54,7 @@ function App() {
   const [work, setWork] = useState<Work>('');
   const [notice, setNotice] = useState('');
   const [connectionError, setConnectionError] = useState('');
+  const [switchingMode, setSwitchingMode] = useState(false);
   const reviewSection = useRef<HTMLDivElement>(null);
   const revisions = useRef(0);
   const ordersRef = useRef<Order[]>([]);
@@ -95,6 +97,19 @@ function App() {
       if (!signal?.aborted) { setConfig(data); setConnectionError(''); }
     } catch (error) { if (!signal?.aborted) setConnectionError(messageOf(error)); }
   }, []);
+
+  async function switchDataMode(replay: boolean) {
+    if (switchingMode || config?.replay === replay) return;
+    setSwitchingMode(true);
+    setConnectionError('');
+    try {
+      await api<Config>('/data-mode', { method: 'POST', body: JSON.stringify({ replay }) });
+      window.location.reload();
+    } catch (error) {
+      setConnectionError(messageOf(error));
+      setSwitchingMode(false);
+    }
+  }
 
   const readNotifications = useCallback(async (signal?: AbortSignal) => {
     const rows = await api<FillNotification[]>('/fill-notifications', { signal });
@@ -283,9 +298,15 @@ function App() {
         <a className="brand" href="#dashboard"><img src="/favicon.svg" alt="" />Tavreniq<span>.</span></a>
         {config?.onboarding_complete && <nav aria-label={t('Workspace')}>{Object.entries(pages).map(([key, name]) =>
           <a key={key} href={'#' + key} onClick={() => { if (key === 'explorer') setMarketAlert(undefined); }} aria-current={page === key ? 'page' : undefined}>{t(name)}{key === 'orders' && fillQueue.length > 0 ? ` (${fillQueue.length})` : ''}</a>)}</nav>}
-        <div className="session">{config && <><span className={`tag ${paper ? 'paper' : 'sell'}`}><i className="dot" />{t(paper ? 'Paper' : 'Live')}</span>
+        <div className="session">{config && <>
+          {config.mode === 'local' && <div className="segmented" role="group" aria-label={t('Market data')}>
+            <button type="button" aria-pressed={config.replay} disabled={switchingMode} onClick={() => void switchDataMode(true)}>{t('Replay data')}</button>
+            <button type="button" aria-pressed={!config.replay} disabled={switchingMode} onClick={() => void switchDataMode(false)}>{t('Live data')}</button>
+          </div>}
+          <span className={`tag ${paper ? 'paper' : 'sell'}`}><i className="dot" />{t(paper ? 'Paper' : 'Live')}</span>
           <small>{t(config.replay ? 'Replay session' : config.mode_label)}</small>
-          {config.onboarding_complete && <AlertBell unread={alerts.unread} open={() => go('notifications')} />}</>}</div>
+          {config.onboarding_complete && <AlertBell unread={alerts.unread} open={() => go('notifications')} />}
+        </>}</div>
       </div>
     </header>
     <main id="main-content" className="workspace" tabIndex={-1}>
@@ -305,7 +326,16 @@ function App() {
               <option value="green-up">{t('Green up / Red down')}</option><option value="red-up">{t('Red up / Green down')}</option>
             </select></label>
           </div>
-          <div className="question-actions"><a className="secondary" href="#questionnaire">{t('Edit risk profile')}</a></div></section> :
+          <div className="question-actions"><a className="secondary" href="#questionnaire">{t('Edit risk profile')}</a></div>
+          <AutoTrade />
+          <section className="regulatory-note" aria-label={t('Regulatory implications · Hong Kong')}>
+            <h2>{t('Regulatory implications · Hong Kong')}</h2>
+            <p>{t('Tavreniq is an educational prototype and is not licensed by the Hong Kong Securities and Futures Commission (SFC).')}</p>
+            <p>{t('It does not provide Type 1 (dealing in securities), Type 4 (advising on securities), or Type 9 (asset management) regulated services, and nothing it shows is investment advice, a solicitation, or a recommendation to buy or sell any security.')}</p>
+            <p>{t('Allocation targets, signals, projections, and order previews are for research, education, and demonstration only, based on historical and simulated data.')}</p>
+            <p>{t('Real securities orders must be placed through a licensed intermediary. The local Paper simulation is not a brokerage account and does not execute real trades.')}</p>
+            <p>{t('Investing involves risk and prices can fall as well as rise. Seek independent professional advice and read the relevant offering documents before investing.')}</p>
+          </section></section> :
         visible === 'notifications' ? <AlertsInbox {...alerts} error={alertError || alerts.error} busy={alertBusy}
           open={(alert) => void reviewNotification(alert)} mark={(alert) => void readAlert(alert)} /> :
         visible === 'review' ? <>
@@ -326,7 +356,18 @@ function App() {
         visible === 'report' ? <Report questionnaire={() => go('questionnaire')} /> :
         <>
           <div className="page-heading" data-enter="">
-            <div><p className="eyebrow">{t('Portfolio workspace')}</p><h1>{t('Dashboard')}</h1>
+            <div><p className="eyebrow">{t('Portfolio workspace')}</p>
+              <div className="heading-row">
+                <h1>{t('Dashboard')}</h1>
+                {fx?.rate != null && <span className="fx-ticker" role="status">
+                  <span className="fx-rate">{fx.rate.toFixed(4)}</span>
+                  <span className="fx-unit">{t('HKD per USD')}</span>
+                  {fx.change != null && <span className={`fx-change ${fx.change >= 0 ? 'gain' : 'loss'}`}>
+                    {fx.change >= 0 ? '▲ +' : '▼ −'}{Math.abs(fx.change).toFixed(4)}
+                    {fx.change_pct != null && ` (${fx.change_pct >= 0 ? '+' : '−'}${(Math.abs(fx.change_pct) * 100).toFixed(2)}%)`}
+                  </span>}
+                </span>}
+              </div>
               <p>{config.replay ? `${t('Historical session')} · ${dateHKT(config.market_time)}` : config.account ?? t('Portfolio and market activity')}</p></div>
             <button className="secondary" onClick={() => go(risk ? 'report' : 'questionnaire')}>
               {t(risk ? 'View allocation report' : 'Set risk profile')} <span aria-hidden="true">↗</span>

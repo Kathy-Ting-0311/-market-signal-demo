@@ -255,13 +255,18 @@ class Market:
         age_limit = int(os.getenv("TAVRENIQ_FX_MAX_AGE_SECONDS", "21600"))
         if rates.empty:
             return {"rate": None, "market_at": None, "fetched_at": None, "status": "unavailable",
-                    "provider": "Yahoo Finance", "convention": "HKD per USD"}
+                    "provider": "Yahoo Finance", "convention": "HKD per USD",
+                    "previous": None, "change": None, "change_pct": None}
         stamp = rates.index[-1]
         age = (self.clock() - stamp).total_seconds()
+        daily = self.read("HKD=X", "1d")[0]
+        previous = float(daily.iloc[-1]) if not daily.empty and daily.index[-1] < stamp else None
+        change = (float(rates.iloc[-1]) - previous) if previous is not None else None
+        change_pct = (change / previous) if previous else None
         return {"rate": float(rates.iloc[-1]), "market_at": iso(stamp), "fetched_at": iso(fetched),
                 "status": "fresh" if healthy and 0 <= age <= age_limit else "stale",
                 "provider": "Replay fixture" if self.replay else "Yahoo Finance · HKD=X",
-                "convention": "HKD per USD"}
+                "convention": "HKD per USD", "previous": previous, "change": change, "change_pct": change_pct}
 
     def reference(self, symbol):
         intra = self.bars(symbol, "1d", "1m")

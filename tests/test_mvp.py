@@ -43,6 +43,9 @@ class MVP(unittest.TestCase):
         resources = ExitStack()
         self.addCleanup(resources.close)
         directory = resources.enter_context(tempfile.TemporaryDirectory())
+        # Pin the deployment switch so a developer .env that opts in cannot change test meaning.
+        resources.enter_context(patch.dict("os.environ", {
+            "TAVRENIQ_AUTO_TRADE": "false", "TAVRENIQ_AUTO_TRADE_DRY_RUN": "true"}))
         self.app = create_app(str(Path(directory) / "test.sqlite3"), replay=True)
         self.client = resources.enter_context(TestClient(self.app))
 
@@ -56,6 +59,49 @@ class MVP(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertIsNotNone(response.json()["draft"], response.text)
         return response.json()["draft"]
+
+    def test_data_mode_switch_toggles_replay(self):
+        self.assertTrue(self.client.get("/api/config").json()["replay"])
+
+        with patch.dict("os.environ", {"TAVRENIQ_AUTO_SIGNALS": "false"}):
+            switched = self.client.post("/api/data-mode", json={"replay": False}, headers=ACTION)
+            self.assertEqual(switched.status_code, 200, switched.text)
+            self.assertFalse(switched.json()["replay"])
+            self.assertFalse(self.client.get("/api/config").json()["replay"])
+
+            restored = self.client.post("/api/data-mode", json={"replay": True}, headers=ACTION)
+            self.assertEqual(restored.status_code, 200, restored.text)
+            self.assertTrue(restored.json()["replay"])
+            self.assertTrue(self.client.get("/api/config").json()["replay"])
+
+        invalid = self.client.post("/api/data-mode", json={"replay": "no"}, headers=ACTION)
+        self.assertEqual(invalid.status_code, 422, invalid.text)
+
+    def test_allocation_projection_is_forward_simulation(self):
+        self.questionnaire()
+        projection = self.client.get("/api/allocation").json()["projection"]
+        self.assertIsNotNone(projection)
+        self.assertEqual(projection["horizon_days"], 252)
+        self.assertGreater(projection["start"], 0)
+        self.assertAlmostEqual(projection["fan"][0]["median"], projection["start"])
+        self.assertEqual(projection["fan"][-1]["day"], 252)
+        self.assertAlmostEqual(projection["risk"]["var_95"], -projection["annual"]["p05"])
+        self.assertLessEqual(projection["annual"]["p05"], projection["annual"]["median"])
+        self.assertLessEqual(projection["annual"]["median"], projection["annual"]["p95"])
+        self.assertGreater(projection["annual"]["volatility"], 0)
+        self.assertEqual(len(projection["histogram"]["edges"]), len(projection["histogram"]["counts"]) + 1)
+        self.assertGreater(sum(projection["histogram"]["counts"]), 0)
+
+    def test_projection_parameters_are_configurable(self):
+        self.questionnaire()
+        with patch.dict("os.environ", {"TAVRENIQ_PROJECTION_PATHS": "50",
+                                       "TAVRENIQ_PROJECTION_HORIZON": "20",
+                                       "TAVRENIQ_PROJECTION_START": "1234"}):
+            projection = self.client.get("/api/allocation").json()["projection"]
+        self.assertEqual(projection["paths"], 50)
+        self.assertEqual(projection["horizon_days"], 20)
+        self.assertEqual(projection["start"], 1234.)
+        self.assertEqual(projection["fan"][-1]["day"], 20)
 
     def test_questionnaire_amounts_and_withdrawal_floor(self):
         no_withdrawal = self.questionnaire({**ANSWERS, "withdrawal": 0})
@@ -156,6 +202,74 @@ class MVP(unittest.TestCase):
         self.assertEqual(end - start, draft["quantity"])
         self.assertAlmostEqual(after["daily_pnl"], before["daily_pnl"])
         self.assertEqual(self.client.post(approve, headers=ACTION).json()["status"], "filled")
+
+    def test_auto_trade_is_off_and_needs_server_opt_in(self):
+        self.questionnaire()
+        state = self.client.get("/api/auto-trade").json()
+        self.assertFalse(state["deployment_enabled"])
+        self.assertFalse(state["available"])
+        self.assertFalse(state["enabled"])
+        self.assertTrue(state["dry_run"])
+        self.assertEqual(state["events"], [])
+        response = self.client.post("/api/auto-trade", json={"enabled": True}, headers=ACTION)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.client.post("/api/auto-trade").status_code, 403)
+
+    def test_auto_trade_dry_run_records_and_halt_stops_it(self):
+        self.questionnaire()
+        with patch.dict("os.environ", {"TAVRENIQ_AUTO_TRADE": "true", "TAVRENIQ_AUTO_TRADE_MAX_NOTIONAL": "25000"}):
+            state = self.client.post("/api/auto-trade", json={"enabled": True}, headers=ACTION).json()
+            self.assertTrue(state["available"])
+            self.assertTrue(state["enabled"])
+            self.assertTrue(state["dry_run"])
+            self.assertEqual(state["limits"]["max_notional"], 25000)
+            result = self.client.post("/api/auto-trade/run", headers=ACTION).json()
+            self.assertEqual(result["result"]["outcome"], "dry_run")
+            self.assertEqual(result["result"]["draft"]["symbol"], "SPY")
+            self.assertEqual(self.client.get("/api/orders").json(), [])
+            event = result["state"]["events"][0]
+            self.assertEqual(event["outcome"], "dry_run")
+            self.assertEqual(event["symbol"], "SPY")
+            self.assertEqual(event["notional"], result["result"]["draft"]["notional"])
+            halted = self.client.post("/api/auto-trade/halt", headers=ACTION).json()
+            self.assertTrue(halted["halted"])
+            self.assertFalse(halted["enabled"])
+            self.assertEqual(halted["halt_reason"], "Stopped by the account owner.")
+            self.assertEqual(self.client.post("/api/auto-trade/run", headers=ACTION).json()["result"]["reason"], "halted")
+            self.assertEqual(self.client.post("/api/auto-trade", json={"enabled": True}, headers=ACTION).status_code, 409)
+            resumed = self.client.post("/api/auto-trade/resume", headers=ACTION).json()
+            self.assertFalse(resumed["halted"])
+            self.assertFalse(resumed["enabled"])
+
+    def test_auto_trade_per_order_limit_blocks_submission(self):
+        self.questionnaire()
+        with patch.dict("os.environ", {"TAVRENIQ_AUTO_TRADE": "true", "TAVRENIQ_AUTO_TRADE_MAX_NOTIONAL": "100"}):
+            self.client.post("/api/auto-trade", json={"enabled": True, "dry_run": False}, headers=ACTION)
+            result = self.client.post("/api/auto-trade/run", headers=ACTION).json()
+            self.assertEqual(result["result"]["outcome"], "blocked")
+            self.assertEqual(result["result"]["reason"], "max_notional")
+            self.assertEqual(self.client.get("/api/orders").json(), [])
+            self.assertEqual(result["state"]["usage"]["submitted"], 0)
+            self.assertEqual(result["state"]["events"][0]["reason"], "max_notional")
+
+    def test_auto_trade_submits_once_and_tags_the_order(self):
+        self.questionnaire()
+        with patch.dict("os.environ", {"TAVRENIQ_AUTO_TRADE": "true"}):
+            self.client.post("/api/auto-trade", json={"enabled": True, "dry_run": False}, headers=ACTION)
+            result = self.client.post("/api/auto-trade/run", headers=ACTION).json()
+            self.assertEqual(result["result"]["outcome"], "submitted")
+            orders = self.client.get("/api/orders").json()
+            self.assertEqual(len(orders), 1)
+            self.assertTrue(orders[0]["auto"])
+            self.assertEqual(orders[0]["status"], "open")
+            self.assertEqual(result["state"]["usage"]["submitted"], 1)
+            self.assertAlmostEqual(result["state"]["usage"]["submitted_notional"], orders[0]["estimated_amount"])
+            again = self.client.post("/api/auto-trade/run", headers=ACTION).json()
+            self.assertEqual(again["result"]["outcome"], "skipped")
+            self.assertEqual(again["result"]["reason"], "no_draft")
+            self.assertEqual(len(self.client.get("/api/orders").json()), 1)
+            self.client.post("/api/auto-trade", json={"enabled": False}, headers=ACTION)
+            self.assertEqual(self.client.post("/api/auto-trade/run", headers=ACTION).json()["result"]["reason"], "not_enabled")
 
     def test_tolerance_and_partial_sale_fund_review(self):
         self.questionnaire({**ANSWERS, "withdrawal": 1000, "funds": 10000})
