@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Allocation } from './Allocation';
+import { ApprovalDialog, type ApprovalPhase, type ApprovalState } from './ApprovalDialog';
 import { AutoTrade } from './AutoTrade';
 import { AllocationAnalysis } from './AllocationAnalysis';
 import { MarketChart } from './MarketChart';
@@ -53,6 +54,7 @@ function App() {
   const [currency, setCurrency] = useState<Currency>('USD');
   const [work, setWork] = useState<Work>('');
   const [notice, setNotice] = useState('');
+  const [approval, setApproval] = useState<ApprovalState>();
   const [connectionError, setConnectionError] = useState('');
   const [switchingMode, setSwitchingMode] = useState(false);
   const reviewSection = useRef<HTMLDivElement>(null);
@@ -60,6 +62,7 @@ function App() {
   const ordersRef = useRef<Order[]>([]);
   const tradeBusy = useRef(false);
   const pendingApproval = useRef<string | null>(null);
+  const approvalWatch = useRef(0);
 
   useEffect(() => {
     const listener = () => { setPage(activePage()); window.scrollTo(0, 0); };
@@ -184,6 +187,57 @@ function App() {
     finally { setWork(''); tradeBusy.current = false; }
   }
 
+  async function watchApproval(initial: Order, token: number) {
+    const started = Date.now();
+    while (Date.now() - started < 60_000 && approvalWatch.current === token) {
+      await new Promise((resolve) => window.setTimeout(resolve, 1500));
+      if (approvalWatch.current !== token) return;
+      let list: Order[];
+      try {
+        list = await api<Order[]>('/orders');
+      } catch {
+        continue;
+      }
+      if (approvalWatch.current !== token) return;
+      ordersRef.current = list;
+      setOrders(list);
+      const latest = list.find((item) => item.client_order_id === initial.client_order_id);
+      if (!latest) continue;
+      if (latest.status === 'filled') {
+        setApproval({ order: latest, phase: 'filled' });
+        void readPortfolio();
+        void acknowledgeApprovalFill(latest, token);
+        return;
+      }
+      if (latest.status === 'rejected') { setApproval({ order: latest, phase: 'rejected' }); return; }
+      if (latest.status === 'canceled') { setApproval({ order: latest, phase: 'canceled' }); return; }
+      setApproval((current) => current && current.order.client_order_id === latest.client_order_id
+        ? { order: latest, phase: 'submitted' } : current);
+    }
+    if (approvalWatch.current === token) {
+      setApproval((current) => current && current.phase === 'submitted' ? { ...current, phase: 'open' } : current);
+    }
+  }
+
+  async function acknowledgeApprovalFill(order: Order, token: number) {
+    try {
+      const fills = await api<FillNotification[]>('/fill-notifications');
+      const match = fills.find((fill) => fill.client_order_id === order.client_order_id);
+      if (match && approvalWatch.current === token) {
+        acknowledged.current.add(match.brokerage_id);
+        await api(`/fill-notifications/${encodeURIComponent(match.brokerage_id)}/read`, { method: 'POST' });
+      }
+      await readNotifications();
+    } catch { /* the inbox can acknowledge it later */ }
+  }
+
+  function closeApproval(view: boolean) {
+    approvalWatch.current += 1;
+    const order = approval?.order;
+    setApproval(undefined);
+    if (view && order) { setFocusOrder(order.client_order_id); go('orders'); }
+  }
+
   async function approve() {
     if (!draft || tradeBusy.current) return;
     if (page === 'review' && reviewOrigin && reviewOrigin !== 'current') return;
@@ -193,6 +247,11 @@ function App() {
     setNotice('');
     try {
       const order = await api<Order>(`/drafts/${draft.id}/approve`, { method: 'POST' });
+      const token = ++approvalWatch.current;
+      const phase: ApprovalPhase = order.status === 'filled' ? 'filled'
+        : order.status === 'rejected' ? 'rejected' : order.status === 'canceled' ? 'canceled' : 'submitted';
+      setApproval({ order, phase });
+      if (phase === 'submitted') void watchApproval(order, token);
       const existing = ordersRef.current.find((item) => item.id === order.id);
       const stored = existing?.status === 'filled' && order.status !== 'filled' ? existing : order;
       const updated = [stored, ...ordersRef.current.filter((item) => item.id !== order.id)];
@@ -418,7 +477,8 @@ function App() {
         </>}
     </main>
     <AlertToast alerts={alerts.toast} open={() => go('notifications')} />
-    {config?.onboarding_complete && fillQueue.length > 0 && <FillDialog key={fillQueue[0].brokerage_id}
+    {approval && <ApprovalDialog approval={approval} close={() => closeApproval(false)} view={() => closeApproval(true)} />}
+    {config?.onboarding_complete && fillQueue.length > 0 && !approval && <FillDialog key={fillQueue[0].brokerage_id}
       fill={fillQueue[0]} queued={fillQueue.length} busy={dismissing} error={fillError}
       acknowledge={(view) => void dismissFill(view)} />}
   </>;
