@@ -60,6 +60,7 @@ def auto_limits():
         "max_orders_per_day": whole("TAVRENIQ_AUTO_TRADE_MAX_ORDERS_PER_DAY", 3),
         "symbols": symbols or None,
         "triggers": [item for item in triggers if item in KNOWN_TRIGGERS] or ["hard_limit"],
+        "allow_waiting_signal": flag("TAVRENIQ_AUTO_TRADE_ALLOW_WAITING_SIGNAL", False),
         "poll_seconds": whole("TAVRENIQ_AUTO_TRADE_POLL_SECONDS", 60),
     }
 
@@ -272,7 +273,8 @@ class AutoTrader:
                         notional=notional, draft_id=draft["id"], detail=detail, market=market)
             return {"outcome": "blocked", "reason": reason, "detail": detail, "draft": tagged}
 
-        if draft.get("review_status") == "waiting_signal":
+        if (draft.get("review_status") == "waiting_signal"
+                and not flag("TAVRENIQ_AUTO_TRADE_ALLOW_WAITING_SIGNAL", False)):
             return blocked("signal_not_ready")
         if draft.get("trigger") not in limits["triggers"]:
             return blocked("trigger_not_allowed", draft.get("trigger"))

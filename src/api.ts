@@ -41,7 +41,7 @@ export type Bars = {
 export type Config = { symbols: string[]; mode: string; mode_label: string; replay: boolean; market_time: string; account: string; submission_open: boolean; stream_auth: boolean; onboarding_complete: boolean; session: Session };
 export type AutoTradeLimits = {
   max_notional: number; daily_notional: number; max_orders_per_day: number;
-  symbols: string[] | null; triggers: string[]; poll_seconds: number;
+  symbols: string[] | null; triggers: string[]; poll_seconds: number; allow_waiting_signal: boolean;
 };
 export type AutoTradeUsage = {
   date: string | null; submitted: number; submitted_notional: number; dry_runs: number; dry_run_notional: number;

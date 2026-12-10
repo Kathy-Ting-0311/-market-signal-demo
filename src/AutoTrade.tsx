@@ -139,6 +139,7 @@ export function AutoTrade() {
         <div><dt>{t('Orders per day')}</dt><dd>{number(state.limits.max_orders_per_day)}</dd></div>
         <div><dt>{t('Allowed symbols')}</dt><dd>{state.limits.symbols?.length ? state.limits.symbols.join(', ') : t('All eligible symbols')}</dd></div>
         <div><dt>{t('Triggers')}</dt><dd>{state.limits.triggers.map((item) => t(triggerNames[item] ?? item)).join(' · ')}</dd></div>
+        <div><dt>{t('Waiting-signal drafts')}</dt><dd>{t(state.limits.allow_waiting_signal ? 'Auto submit' : 'Manual approval')}</dd></div>
         <div><dt>{t('Evaluation interval')}</dt><dd>{t('Every {seconds} seconds', { seconds: number(state.limits.poll_seconds) })}</dd></div>
       </dl>
       <p className="auto-usage">{t('Today’s automated orders')}: {t('{submitted} of {max} orders · {notional} of {limit} submitted', {

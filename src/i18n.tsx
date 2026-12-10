@@ -274,6 +274,7 @@ const zh: Record<string, string> = {
   'An evaluation is already running.': '評估正在進行中。',
   'Trade successful': '交易成功', 'Order submitted': '訂單已提交', 'Order canceled': '訂單已取消',
   'Order still open': '訂單仍在待成交', 'Estimated amount': '預計金額',
+  'Waiting-signal drafts': '等待訊號的草稿', 'Auto submit': '自動提交', 'Manual approval': '人手批核',
   'Approved and submitted. Waiting for the broker to confirm the fill.': '已批准並提交，正在等待券商確認成交。',
   'The broker rejected this order.': '券商拒絕了此訂單。', 'The broker canceled this order.': '券商已取消此訂單。',
   'This order is still open after 60 seconds. Check Orders for its status.': '訂單在 60 秒後仍未成交，請到「訂單」查看狀態。',

@@ -271,6 +271,31 @@ class MVP(unittest.TestCase):
             self.client.post("/api/auto-trade", json={"enabled": False}, headers=ACTION)
             self.assertEqual(self.client.post("/api/auto-trade/run", headers=ACTION).json()["result"]["reason"], "not_enabled")
 
+    def test_auto_trade_waiting_signal_needs_opt_in(self):
+        self.questionnaire()
+        store = self.app.state.store
+        trader = self.app.state.auto_trader
+        with store.connection() as db:
+            scope = db.execute("SELECT scope FROM profiles LIMIT 1").fetchone()[0]
+        draft = {"id": "waiting-signal-test", "symbol": "SPY", "side": "buy", "quantity": 1,
+                 "limit_price": 100., "trigger": "routine_drift", "review_status": "waiting_signal"}
+
+        def profile(_scope):
+            return {"assessment": {}}
+
+        def plan(_scope, _saved, _records):
+            return {"draft": draft, "status": "waiting_signal"}
+
+        with patch.dict("os.environ", {"TAVRENIQ_AUTO_TRADE": "true"}):
+            trader.configure(scope, {"enabled": True, "dry_run": True})
+            result = trader.run(scope, self.app.state.market, self.app.state.trading, profile, plan, lambda: {})
+            self.assertEqual(result["outcome"], "blocked")
+            self.assertEqual(result["reason"], "signal_not_ready")
+            with patch.dict("os.environ", {"TAVRENIQ_AUTO_TRADE_ALLOW_WAITING_SIGNAL": "true"}):
+                result = trader.run(scope, self.app.state.market, self.app.state.trading, profile, plan, lambda: {})
+                self.assertEqual(result["outcome"], "dry_run")
+                self.assertEqual(result["draft"]["symbol"], "SPY")
+
     def test_tolerance_and_partial_sale_fund_review(self):
         self.questionnaire({**ANSWERS, "withdrawal": 1000, "funds": 10000})
         engine = self.app.state.trading
