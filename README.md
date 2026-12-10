@@ -120,6 +120,8 @@ Manual approval is the default. Auto trade is a second, independent switch: the 
 
 ## Verification and deployment
 
+Platform deployment (Render, Railway, a VPS, or Vercel in front of a remote API) is covered in [DEPLOY.md](DEPLOY.md). Vercel alone serves only the static frontend and cannot run the FastAPI API, SQLite file or scheduler, so `/api` calls fail there.
+
 ```sh
 npm run check
 .venv/bin/python -m unittest discover -s tests -p 'test_*.py' -v

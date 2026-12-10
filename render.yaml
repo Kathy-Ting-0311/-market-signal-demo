@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: tavreniq
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: TAVRENIQ_DATA
+        value: replay
+      - key: TAVRENIQ_BROKER
+        value: local
+      - key: TAVRENIQ_AUTO_TRADE
+        value: "true"
+      - key: TAVRENIQ_AUTO_TRADE_DRY_RUN
+        value: "true"
+      - key: TAVRENIQ_DB
+        value: /data/tavreniq.sqlite3
